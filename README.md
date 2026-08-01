@@ -1,4 +1,4 @@
-# libsigrokdecode-riscv-dmi
+# sigrokdecode-jtag-riscv
 
 A [libsigrokdecode][srd] protocol decoder that stacks on the stock `jtag`
 decoder.
@@ -27,15 +27,15 @@ pip install -e .          # pulls in capstone
 Installing is optional, decoder is loaded from disk by path. But installing
 will land capstone in the right place. See the caveat below.
 
-## Use with sigrok-cli
+## Use it with sigrok-cli
 
 libsigrokdecode loads all decoders from one directory, so symlink this one in
 alongside the installed set and point `SIGROKDECODE_DIR` at it:
 
 ```sh
 sigrok-cli -i capture.sr \
-    -P jtag:tck=D0:tms=D1:tdi=D2:tdo=D3,riscv_dmi \
-    -A riscv_dmi=transactions:progbuf
+    -P jtag:tck=D0:tms=D1:tdi=D2:tdo=D3,jtag_riscv \
+    -A jtag_riscv=transactions:progbuf
 ```
 
 `tools/run_sigrok_cli.sh` tests this against a generated capture.

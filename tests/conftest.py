@@ -1,4 +1,4 @@
-# This file is part of the libsigrokdecode-riscv-dmi project.
+# This file is part of the sigrokdecode-jtag-riscv project.
 # SPDX-License-Identifier: BSD-3-Clause
 
 '''Test harness: a stub 'sigrokdecode' module plus a synthetic jtag source.'''
@@ -62,7 +62,7 @@ class Harness:
     GAP = 5             # idle samples between scans
 
     def __init__(self, **options):
-        from riscv_dmi.pd import Decoder
+        from jtag_riscv.pd import Decoder
 
         self.cls = Decoder
         self.dec = Decoder()

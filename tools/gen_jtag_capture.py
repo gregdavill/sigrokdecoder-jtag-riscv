@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# This file is part of the libsigrokdecode-riscv-dmi project.
+# This file is part of the sigrokdecode-jtag-riscv project.
 # SPDX-License-Identifier: BSD-3-Clause
 
 '''Generate a synthetic JTAG capture that exercises the RISC-V DTM.
@@ -108,7 +108,7 @@ def build():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('-o', '--output', default='riscv_dmi.bin')
+    ap.add_argument('-o', '--output', default='jtag_riscv.bin')
     args = ap.parse_args()
 
     data = build()

@@ -1,4 +1,4 @@
-# This file is part of the libsigrokdecode-riscv-dmi project.
+# This file is part of the sigrokdecode-jtag-riscv project.
 # SPDX-License-Identifier: BSD-3-Clause
 
 '''Decoder tests driven by synthetic jtag OUTPUT_PYTHON packets.'''
@@ -9,8 +9,8 @@ from conftest import (
     Harness, dmi_bits, dmi_req_word, dmi_res_word, dtmcs_word,
     dtmcs_write_word,
 )
-from riscv_dmi import disasm
-from riscv_dmi.pd import (
+from jtag_riscv import disasm
+from jtag_riscv.pd import (
     A_ASM, A_DTMCS, A_DTMCS_W, A_IR, A_REQ, A_REQ_FIELD, A_RES, A_RES_FIELD,
     A_WARN, A_XACT, Decoder, bitfield,
 )

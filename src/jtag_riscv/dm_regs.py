@@ -1,4 +1,4 @@
-# This file is part of the libsigrokdecode-riscv-dmi project.
+# This file is part of the sigrokdecode-jtag-riscv project.
 # SPDX-License-Identifier: BSD-3-Clause
 
 '''Static tables from the RISC-V External Debug specification.'''

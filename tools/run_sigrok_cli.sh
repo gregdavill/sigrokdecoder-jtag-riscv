@@ -1,5 +1,5 @@
 #!/bin/sh
-# This file is part of the libsigrokdecode-riscv-dmi project.
+# This file is part of the sigrokdecode-jtag-riscv project.
 # SPDX-License-Identifier: BSD-3-Clause
 
 ## End-to-end check against the real libsigrokdecode and the real jtag
@@ -33,7 +33,7 @@ mkdir "$work/decoders"
 for d in "$SYSTEM_DECODERS"/*; do
     ln -sfn "$d" "$work/decoders/$(basename "$d")"
 done
-ln -sfn "$here/src/riscv_dmi" "$work/decoders/riscv_dmi"
+ln -sfn "$here/src/jtag_riscv" "$work/decoders/jtag_riscv"
 
 python3 "$here/tools/gen_jtag_capture.py" -o "$work/cap.bin"
 
@@ -49,5 +49,5 @@ fi
 set -x
 SIGROKDECODE_DIR="$work/decoders" sigrok-cli \
     -i "$work/cap.bin" -I binary:numchannels=4:samplerate=1000000 \
-    -P jtag:tck=0:tms=1:tdi=2:tdo=3,riscv_dmi \
-    -A "riscv_dmi${rows:+=$rows}"
+    -P jtag:tck=0:tms=1:tdi=2:tdo=3,jtag_riscv \
+    -A "jtag_riscv${rows:+=$rows}"

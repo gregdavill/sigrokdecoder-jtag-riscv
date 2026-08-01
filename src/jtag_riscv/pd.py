@@ -1,4 +1,4 @@
-# This file is part of the libsigrokdecode-riscv-dmi project.
+# This file is part of the sigrokdecode-jtag-riscv project.
 # SPDX-License-Identifier: BSD-3-Clause
 
 '''RISC-V External Debug DMI decoder, stacked on the 'jtag' decoder.
@@ -38,14 +38,14 @@ def bitfield(word, lo, hi):
 
 class Decoder(srd.Decoder):
     api_version = 3
-    id = 'riscv_dmi'
-    name = 'RISC-V DMI'
-    longname = 'RISC-V External Debug DMI (over JTAG DTM)'
+    id = 'jtag_riscv'
+    name = 'JTAG / RISC-V'
+    longname = 'Joint Test Action Group / RISC-V External Debug'
     desc = 'RISC-V Debug Transport Module: dtmcs + Debug Module Interface.'
     license = 'bsd-3'
     inputs = ['jtag']
-    outputs = ['riscv_dmi']
-    tags = ['Debug/trace', 'Embedded/industrial']
+    outputs = ['jtag_riscv']
+    tags = ['Debug/trace']
     options = (
         {'id': 'abits', 'desc': 'DMI address bits (0 = auto from dtmcs)',
          'default': 0},
