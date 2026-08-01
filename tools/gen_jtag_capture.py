@@ -24,9 +24,13 @@ ABITS = 7
 DMI_BITS = ABITS + 34
 
 # Debug Module registers.
-DMCONTROL, DMSTATUS, PROGBUF0 = 0x10, 0x11, 0x20
+DMCONTROL, DMSTATUS, ABSTRACTCS, COMMAND, PROGBUF0 = 0x10, 0x11, 0x16, 0x17, 0x20
 
 EBREAK = 0x00100073
+
+# access_register, 32-bit, transfer + postexec, regno 0x1008 (s0): read s0
+# and then run the program buffer. The classic "load progbuf, fire command".
+CMD_READ_S0_POSTEXEC = (2 << 20) | (1 << 18) | (1 << 17) | 0x1008
 
 
 def dtmcs(version=1, abits=ABITS, dmistat=0, idle=5):
@@ -98,6 +102,10 @@ def build():
     # Load an ebreak into the program buffer.
     j.dr(dmi_req(2, PROGBUF0, EBREAK), dmi_res(0), DMI_BITS)
     j.dr(dmi_req(0), dmi_res(0), DMI_BITS)
+    # Fire the abstract command that runs it, then poll abstractcs.
+    j.dr(dmi_req(2, COMMAND, CMD_READ_S0_POSTEXEC), dmi_res(0), DMI_BITS)
+    j.dr(dmi_req(1, ABSTRACTCS), dmi_res(0), DMI_BITS)
+    j.dr(dmi_req(0), dmi_res(0, (1 << 12) | 0x02), DMI_BITS)   # busy
     # A busy result, then the dmireset that clears it.
     j.dr(dmi_req(1, DMSTATUS), dmi_res(3), DMI_BITS)
     j.ir(IR_DTMCS)

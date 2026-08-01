@@ -7,12 +7,16 @@ It reconstructs RISC-V External Debug transactions:
 * DTM control (`dtmcs`) accesses 
 * Debug Module Interface (`dmi`) reads/writes
 
-Words written to the Debug Module program buffer are disassembled as RISC-V
-instructions with [capstone][cs]:
+Register contents are broken out into their named fields, and words written to
+the Debug Module program buffer are disassembled as RISC-V instructions with
+[capstone][cs]:
 
 ```
-DMI requests      dmcontrol <= 0x80000001 | dmstatus ?  | progbuf0 <= 0x00100073
-DMI transactions  dmcontrol <= 0x80000001 ok | dmstatus => 0x00000482 | progbuf0 <= 0x00100073  ebreak
+dmcontrol  <= 0x80000001 ok (haltreq, dmactive)
+dmstatus   => 0x00000482 (anyrunning, authenticated, version=0.13)
+progbuf0   <= 0x00100073  ebreak
+command    <= 0x00261008 ok (access_register, aarsize=32, postexec, transfer, regno=s0)
+abstractcs => 0x00001002 (busy, datacount=2)
 ```
 
 [srd]: https://sigrok.org/wiki/Protocol_decoders
@@ -46,6 +50,7 @@ sigrok-cli -i capture.sr \
 |----------|---------|----------------------------------------------------------|
 | `abits`  | `0`     | DMI address bits; `0` learns it from `dtmcs` read/observed DR width |
 | `assoc`  | `yes`   | Pair each result with the request that produced it        |
+| `fields` | `yes`   | Break known DM registers into their named bit fields      |
 | `disasm` | `yes`   | Disassemble program buffer words                          |
 | `xlen`   | `32`    | XLEN used for that disassembly                            |
 

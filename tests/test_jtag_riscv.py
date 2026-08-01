@@ -9,7 +9,7 @@ from conftest import (
     Harness, dmi_bits, dmi_req_word, dmi_res_word, dtmcs_word,
     dtmcs_write_word,
 )
-from jtag_riscv import disasm
+from jtag_riscv import disasm, dm_fields
 from jtag_riscv.pd import (
     A_ASM, A_DTMCS, A_DTMCS_W, A_IR, A_REQ, A_REQ_FIELD, A_RES, A_RES_FIELD,
     A_WARN, A_XACT, Decoder, bitfield,
@@ -120,9 +120,7 @@ def test_dmi_write_request(harness):
     h.ir(IR_DMI)
     ss, _es = h.dr(dmi_req_word(2, DMCONTROL, 0x80000001), 0, dmi_bits(7))
 
-    assert h.texts(A_REQ) == ['dmcontrol <= 0x80000001']
-    fields = h.texts(A_REQ_FIELD)
-    assert fields == ['op=write', 'data=0x80000001', 'addr=0x10 (dmcontrol)']
+    assert h.texts(A_REQ) == ['dmcontrol <= 0x80000001 (haltreq, dmactive)']
     assert h.python('DMI REQUEST')[0][1] == {
         'op': 2, 'opname': 'write', 'address': DMCONTROL,
         'reg': 'dmcontrol', 'data': 0x80000001,
@@ -132,8 +130,19 @@ def test_dmi_write_request(harness):
     # address[40:34].
     spans = {a[3][0].split('=')[0]: (a[0], a[1]) for a in h.anns(A_REQ_FIELD)}
     assert spans['op'] == (ss, ss + 2 * Harness.DT)
-    assert spans['data'] == (ss + 2 * Harness.DT, ss + 34 * Harness.DT)
     assert spans['addr'] == (ss + 34 * Harness.DT, ss + 41 * Harness.DT)
+
+
+def test_payload_stays_opaque_when_the_register_is_unknown(harness):
+    h = harness(abits=7)
+    h.ir(IR_DMI)
+    ss, _es = h.dr(dmi_req_word(2, 0x7e, 0x80000001), 0, dmi_bits(7))
+
+    assert h.texts(A_REQ) == ['reg@0x7e <= 0x80000001']
+    assert h.texts(A_REQ_FIELD) == ['op=write', 'data=0x80000001',
+                                    'addr=0x7e (reg@0x7e)']
+    spans = {a[3][0].split('=')[0]: (a[0], a[1]) for a in h.anns(A_REQ_FIELD)}
+    assert spans['data'] == (ss + 2 * Harness.DT, ss + 34 * Harness.DT)
 
 
 def test_dmi_read_and_nop_requests(harness):
@@ -167,7 +176,7 @@ def test_abits_guessed_from_scan_width(harness):
     h.dr(dmi_req_word(2, DMCONTROL, 0xdeadbeef), 0, dmi_bits(6))
 
     assert h.dec.abits == 6             # recovered from the 40-bit DR
-    assert h.texts(A_REQ) == ['dmcontrol <= 0xdeadbeef']
+    assert h.texts(A_REQ)[0].startswith('dmcontrol <= 0xdeadbeef')
     warnings = [t for t in h.texts(A_WARN) if 'abits unknown' in t]
     assert len(warnings) == 1
 
@@ -186,7 +195,7 @@ def test_read_result_is_paired_with_its_request(harness):
     h.dr(dmi_req_word(1, DMSTATUS), dmi_res_word(0, 0), n)
     _ss, es = h.dr(dmi_req_word(0), dmi_res_word(0, 0x00000482), n)
 
-    assert h.texts(A_XACT) == ['dmstatus => 0x00000482']
+    assert h.texts(A_XACT) == ['dmstatus => 0x00000482 (anyrunning, authenticated, version=0.13)']
     # The transaction is annotated where the data actually appeared.
     assert h.anns(A_XACT)[0][1] == es
     assert h.python('DMI TRANSACTION')[0][1]['reg'] == 'dmstatus'
@@ -199,7 +208,7 @@ def test_write_result_is_paired_with_its_request(harness):
     n = dmi_bits(7)
     h.dr(dmi_req_word(2, DMCONTROL, 0x80000001), dmi_res_word(0), n)
     h.dr(dmi_req_word(0), dmi_res_word(0), n)
-    assert h.texts(A_XACT) == ['dmcontrol <= 0x80000001 ok']
+    assert h.texts(A_XACT) == ['dmcontrol <= 0x80000001 ok (haltreq, dmactive)']
 
 
 def test_nop_requests_produce_no_transaction(harness):
@@ -257,7 +266,7 @@ def test_busy_is_sticky_until_dmireset(harness):
     h.ir(IR_DMI)
     h.dr(dmi_req_word(1, DMSTATUS), dmi_res_word(0), n)
     h.dr(dmi_req_word(0), dmi_res_word(0, 0x482), n)
-    assert h.texts(A_XACT)[-1] == 'dmstatus => 0x00000482'
+    assert h.texts(A_XACT)[-1] == ('dmstatus => 0x00000482 (anyrunning, authenticated, version=0.13)')
 
 
 def test_failed_status_warns_and_marks_transaction(harness):
@@ -382,3 +391,118 @@ def test_each_row_is_emitted_in_time_order(harness):
     for name, _label, classes in Decoder.annotation_rows:
         starts = [a[0] for a in anns if a[2] in classes]
         assert starts == sorted(starts), 'out-of-order row %r' % name
+
+
+# --- per-register field decode ---------------------------------------------
+
+def test_dmcontrol_write_fields(harness):
+    h = harness(abits=7)
+    h.ir(IR_DMI)
+    ss, _es = h.dr(dmi_req_word(2, DMCONTROL, 0x80000001), 0, dmi_bits(7))
+
+    # The fields replace the opaque data span rather than joining it.
+    assert h.texts(A_REQ_FIELD) == ['op=write', 'dmactive', 'haltreq',
+                                    'addr=0x10 (dmcontrol)']
+    # Register bit n lands on DR bit n+2, since data occupies DR[33:2].
+    spans = {a[3][0]: (a[0], a[1]) for a in h.anns(A_REQ_FIELD)}
+    assert spans['dmactive'] == (ss + 2 * Harness.DT, ss + 3 * Harness.DT)
+    assert spans['haltreq'] == (ss + 33 * Harness.DT, ss + 34 * Harness.DT)
+
+
+def test_dmstatus_read_fields(harness):
+    h = harness(abits=7)
+    h.ir(IR_DMI)
+    n = dmi_bits(7)
+    h.dr(dmi_req_word(1, DMSTATUS), dmi_res_word(0), n)
+    h.dr(dmi_req_word(0), dmi_res_word(0, 0x00000482), n)
+
+    # The result's payload is decoded using the register the read named.
+    assert h.texts(A_RES_FIELD)[-4:] == ['status=success', 'version=0.13',
+                                         'authenticated', 'anyrunning']
+
+
+def test_result_payload_is_opaque_without_association(harness):
+    '''Nothing identifies a result's register unless it is paired up.'''
+    h = harness(abits=7, assoc='no')
+    h.ir(IR_DMI)
+    n = dmi_bits(7)
+    h.dr(dmi_req_word(1, DMSTATUS), dmi_res_word(0), n)
+    h.dr(dmi_req_word(0), dmi_res_word(0, 0x00000482), n)
+    assert h.texts(A_RES_FIELD)[-1] == 'data=0x00000482'
+
+
+def test_command_access_register(harness):
+    h = harness(abits=7)
+    h.ir(IR_DMI)
+    # access_register, 32-bit, transfer + write, regno 0x1008 = s0.
+    h.dr(dmi_req_word(2, 0x17, 0x00231008), 0, dmi_bits(7))
+
+    assert h.texts(A_REQ) == ['command <= 0x00231008 (access_register, '
+                              'aarsize=32, transfer, write, regno=s0)']
+    assert h.texts(A_REQ_FIELD) == ['op=write', 'regno=s0', 'write',
+                                    'transfer', 'aarsize=32',
+                                    'access_register', 'addr=0x17 (command)']
+
+
+def test_fields_option_off(harness):
+    h = harness(abits=7, fields='no')
+    h.ir(IR_DMI)
+    h.dr(dmi_req_word(2, DMCONTROL, 0x80000001), 0, dmi_bits(7))
+    assert h.texts(A_REQ) == ['dmcontrol <= 0x80000001']
+    assert h.texts(A_REQ_FIELD) == ['op=write', 'data=0x80000001',
+                                    'addr=0x10 (dmcontrol)']
+
+
+def test_field_decode_keeps_rows_orderly(harness):
+    h = harness(abits=7)
+    n = dmi_bits(7)
+    h.ir(IR_DMI)
+    h.dr(dmi_req_word(2, DMCONTROL, 0x80000001), dmi_res_word(0), n)
+    h.dr(dmi_req_word(1, DMSTATUS), dmi_res_word(0), n)
+    h.dr(dmi_req_word(0), dmi_res_word(0, 0x00000482), n)
+
+    anns = h.anns()
+    for name, _label, classes in Decoder.annotation_rows:
+        spans = [(a[0], a[1]) for a in anns if a[2] in classes]
+        assert spans == sorted(spans), 'out-of-order row %r' % name
+        for (_s1, e1), (s2, _e2) in zip(spans, spans[1:]):
+            assert e1 <= s2, 'overlapping annotations in row %r' % name
+
+
+# --- field tables (unit) ----------------------------------------------------
+
+def test_dmcontrol_hartsel_halves_are_recombined():
+    '''hartsel is {hartselhi[15:6], hartsello[25:16]} - halves swapped.'''
+    assert dm_fields.summarise(DMCONTROL, 3 << 16) == 'hartsel=3'
+    assert dm_fields.summarise(DMCONTROL, (1 << 6) | (1 << 16)) == 'hartsel=1025'
+    assert dm_fields.decode(DMCONTROL, 3 << 16) == [(6, 25, 'hartsel=3')]
+
+
+def test_abstractcs_and_sbcs():
+    assert dm_fields.summarise(0x16, (1 << 12) | (3 << 8) | 5) == \
+        'busy, cmderr=exception, datacount=5'
+    assert dm_fields.summarise(0x38, (1 << 21) | (3 << 12)) == \
+        'sbbusy, sberror=alignment'
+
+
+def test_command_variants():
+    assert dm_fields.summarise(0x17, 0x00040000) == \
+        'access_register, aarsize=0, postexec, regno=csr@0x000'
+    assert dm_fields.summarise(0x17, 0x02371000).startswith('access_memory')
+    assert dm_fields.summarise(0x17, 0x01000000) == 'quick_access'
+
+
+def test_abstract_register_names():
+    assert dm_fields.abstract_reg_name(0x1000) == 'zero'
+    assert dm_fields.abstract_reg_name(0x1008) == 's0'
+    assert dm_fields.abstract_reg_name(0x100a) == 'a0'
+    assert dm_fields.abstract_reg_name(0x1020) == 'f0'
+    assert dm_fields.abstract_reg_name(0x7b1) == 'dpc'
+    assert dm_fields.abstract_reg_name(0x123) == 'csr@0x123'
+
+
+def test_unknown_registers_have_no_layout():
+    assert dm_fields.decode(0x20, 0xffffffff) == []      # progbuf0
+    assert dm_fields.decode(None, 0xffffffff) == []
+    assert dm_fields.summarise(0x20, 0xffffffff) is None
+    assert dm_fields.summarise(DMCONTROL, 0) is None     # nothing set

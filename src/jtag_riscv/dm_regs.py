@@ -20,6 +20,15 @@ DMI_OP_OUT = {0: 'success', 1: 'reserved', 2: 'failed', 3: 'busy'}
 DMI_OP_NOP, DMI_OP_READ, DMI_OP_WRITE = 0, 1, 2
 DMI_STATUS_SUCCESS, DMI_STATUS_FAILED, DMI_STATUS_BUSY = 0, 2, 3
 
+# The Debug Module registers whose contents get taken apart in dm_fields.py.
+DM_DMCONTROL = 0x10
+DM_DMSTATUS = 0x11
+DM_HARTINFO = 0x12
+DM_ABSTRACTCS = 0x16
+DM_COMMAND = 0x17
+DM_ABSTRACTAUTO = 0x18
+DM_SBCS = 0x38
+
 # Debug Module register map (selected by the dmi.address field).
 DM_REGS = {
     0x10: 'dmcontrol',

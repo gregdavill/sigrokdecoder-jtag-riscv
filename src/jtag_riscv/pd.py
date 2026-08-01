@@ -10,7 +10,7 @@ independently onto separate annotation rows.
 
 import sigrokdecode as srd
 
-from . import disasm
+from . import disasm, dm_fields
 from .dm_regs import (
     DMI_OP_IN, DMI_OP_OUT, DMI_OP_NOP, DMI_OP_READ, DMI_OP_WRITE,
     DMI_STATUS_BUSY, DMI_STATUS_FAILED, DMI_STATUS_SUCCESS,
@@ -51,6 +51,8 @@ class Decoder(srd.Decoder):
          'default': 0},
         {'id': 'assoc', 'desc': 'Associate read result with request',
          'default': 'yes', 'values': ('yes', 'no')},
+        {'id': 'fields', 'desc': 'Decode Debug Module register fields',
+         'default': 'yes', 'values': ('yes', 'no')},
         {'id': 'disasm', 'desc': 'Disassemble program buffer words',
          'default': 'yes', 'values': ('yes', 'no')},
         {'id': 'xlen', 'desc': 'XLEN for program buffer disassembly',
@@ -90,6 +92,7 @@ class Decoder(srd.Decoder):
         self.abits = 0               # effective dmi address-bit count
         self.abits_warned = False
         self.assoc = True
+        self.fields = True
         self.do_disasm = True
         self.xlen = 32
         self.disasm_warned = False
@@ -106,6 +109,7 @@ class Decoder(srd.Decoder):
         self.out_py = self.register(srd.OUTPUT_PYTHON)
         self.abits = int(self.options['abits'])
         self.assoc = self.options['assoc'] == 'yes'
+        self.fields = self.options['fields'] == 'yes'
         self.do_disasm = self.options['disasm'] == 'yes'
         self.xlen = int(self.options['xlen'])
 
@@ -133,6 +137,24 @@ class Decoder(srd.Decoder):
     def putf(self, samplenums, lo, hi, ann, texts):
         ss, es = self.span(samplenums, lo, hi)
         self.putx(ss, es, ann, texts)
+
+    def put_data_fields(self, samplenums, data, ann, address=None):
+        '''Annotate the 32-bit payload, split into register fields if known.'''
+        fields = dm_fields.decode(address, data) if self.fields else []
+        if not fields:
+            self.putf(samplenums, DMI_DATA_LO, DMI_DATA_HI, ann,
+                      ['data=0x%08x' % data, 'data'])
+            return
+        for lo, hi, text in fields:
+            self.putf(samplenums, DMI_DATA_LO + lo, DMI_DATA_LO + hi, ann,
+                      [text, text.split('=')[0]])
+
+    def with_fields(self, text, address, data):
+        '''Annotation texts for `text`, longest first with a field summary.'''
+        summary = dm_fields.summarise(address, data) if self.fields else None
+        if summary is None:
+            return [text]
+        return ['%s (%s)' % (text, summary), text]
 
     def progbuf_text(self, word):
         '''Hex + disassembly for a program buffer word.'''
@@ -248,12 +270,15 @@ class Decoder(srd.Decoder):
             text = '%s ?' % reg
         else:
             text = opname.upper()
-        self.putx(self.ss, self.es, A_REQ, [text, reg if op else opname])
+        self.putx(self.ss, self.es, A_REQ,
+                  self.with_fields(text, address if op == DMI_OP_WRITE else None,
+                                   data) + [reg if op else opname])
 
         self.putf(samplenums, DMI_OP_LO, DMI_OP_HI, A_REQ_FIELD,
                   ['op=%s' % opname, 'op'])
-        self.putf(samplenums, DMI_DATA_LO, DMI_DATA_HI, A_REQ_FIELD,
-                  ['data=0x%08x' % data, 'data'])
+        # Only a write carries a meaningful payload on the way in.
+        self.put_data_fields(samplenums, data, A_REQ_FIELD,
+                             address if op == DMI_OP_WRITE else None)
         self.putf(samplenums, DMI_ADDR_LO, DMI_ADDR_LO + abits - 1, A_REQ_FIELD,
                   ['addr=0x%x (%s)' % (address, reg), 'addr'])
         self.putp('DMI REQUEST', {'op': op, 'opname': opname,
@@ -277,8 +302,12 @@ class Decoder(srd.Decoder):
                   ['%s data=0x%08x' % (stname, data), stname])
         self.putf(samplenums, DMI_OP_LO, DMI_OP_HI, A_RES_FIELD,
                   ['status=%s' % stname, 'st'])
-        self.putf(samplenums, DMI_DATA_LO, DMI_DATA_HI, A_RES_FIELD,
-                  ['data=0x%08x' % data, 'data'])
+        # Which register this data came from is only known once the result is
+        # paired with the read that asked for it.
+        read = (self.assoc and req is not None and req['op'] == DMI_OP_READ
+                and status == DMI_STATUS_SUCCESS)
+        self.put_data_fields(samplenums, data, A_RES_FIELD,
+                             req['address'] if read else None)
         self.putp('DMI RESULT', {'status': status, 'statusname': stname,
                                  'data': data})
 
@@ -316,13 +345,16 @@ class Decoder(srd.Decoder):
             return
 
         if req['op'] == DMI_OP_READ:
+            value = data
             if progbuf_index(req['address']) is not None:
                 text = '%s => %s' % (req['reg'], self.progbuf_text(data))
             else:
                 text = '%s => 0x%08x' % (req['reg'], data)
         else:
-            text = '%s <= 0x%08x ok' % (req['reg'], req['data'])
-        self.putx(self.ss, self.es, A_XACT, [text, req['reg']])
+            value = req['data']
+            text = '%s <= 0x%08x ok' % (req['reg'], value)
+        self.putx(self.ss, self.es, A_XACT,
+                  self.with_fields(text, req['address'], value) + [req['reg']])
         self.putp('DMI TRANSACTION',
                   {'op': req['op'], 'opname': req['opname'],
                    'address': req['address'], 'reg': req['reg'],
