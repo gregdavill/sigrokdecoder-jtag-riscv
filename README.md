@@ -1,5 +1,7 @@
 # sigrokdecode-jtag-riscv
 
+[![tests](https://github.com/gregdavill/sigrokdecoder-jtag-riscv/actions/workflows/tests.yml/badge.svg)](https://github.com/gregdavill/sigrokdecoder-jtag-riscv/actions/workflows/tests.yml)
+
 A [libsigrokdecode][srd] protocol decoder that stacks on the stock `jtag`
 decoder.
 
