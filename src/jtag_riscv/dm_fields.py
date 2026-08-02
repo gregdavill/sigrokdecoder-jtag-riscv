@@ -230,9 +230,20 @@ def decode(address, word):
     return sorted(decoder(word))
 
 
+# A debugger spends most of a capture polling a handful of registers for the
+# same handful of values, so each (address, word) pair is summarised once.
+_SUMMARIES = {}
+_SUMMARY_LIMIT = 4096
+
+
 def summarise(address, word):
     '''One-line field summary, most significant field first (spec order).'''
+    key = (address, word)
+    if key in _SUMMARIES:
+        return _SUMMARIES[key]
+
     fields = decode(address, word)
-    if not fields:
-        return None
-    return ', '.join(text for _lo, _hi, text in reversed(fields))
+    text = ', '.join(t for _lo, _hi, t in reversed(fields)) if fields else None
+    if len(_SUMMARIES) < _SUMMARY_LIMIT:
+        _SUMMARIES[key] = text
+    return text

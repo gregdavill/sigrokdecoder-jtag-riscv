@@ -84,7 +84,16 @@ class JtagWriter:
         self.scan(False, tdi_word, tdo_word, nbits)
 
 
-def build():
+def poll(j, rounds):
+    '''A halt-polling loop - the bulk of any real debugger capture.'''
+    for _ in range(rounds):
+        j.dr(dmi_req(1, DMSTATUS), dmi_res(0), DMI_BITS)
+        j.dr(dmi_req(0), dmi_res(0, 0x00000482), DMI_BITS)
+        j.dr(dmi_req(1, ABSTRACTCS), dmi_res(0), DMI_BITS)
+        j.dr(dmi_req(0), dmi_res(0, 0x02), DMI_BITS)
+
+
+def build(rounds=0):
     '''A plausible debugger session: connect, poke the DM, load progbuf.'''
     j = JtagWriter()
     j.reset()
@@ -111,15 +120,22 @@ def build():
     j.ir(IR_DTMCS)
     j.dr(1 << 16, dtmcs(), 32)
 
+    # Optional bulk, for benchmarking against capture-sized input.
+    if rounds:
+        j.ir(IR_DMI)
+        poll(j, rounds)
+
     return j.buf
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('-o', '--output', default='jtag_riscv.bin')
+    ap.add_argument('-r', '--rounds', type=int, default=0,
+                    help='append N rounds of halt polling (4 scans each)')
     args = ap.parse_args()
 
-    data = build()
+    data = build(args.rounds)
     with open(args.output, 'wb') as f:
         f.write(data)
     print('wrote %s (%d samples)' % (args.output, len(data)))

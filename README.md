@@ -39,7 +39,7 @@ alongside the installed set and point `SIGROKDECODE_DIR` at it:
 ```sh
 sigrok-cli -i capture.sr \
     -P jtag:tck=D0:tms=D1:tdi=D2:tdo=D3,jtag_riscv \
-    -A jtag_riscv=transactions:progbuf
+    -A jtag_riscv=transactions:errors
 ```
 
 `tools/run_sigrok_cli.sh` tests this against a generated capture.
@@ -50,22 +50,19 @@ sigrok-cli -i capture.sr \
 |----------|---------|----------------------------------------------------------|
 | `abits`  | `0`     | DMI address bits; `0` learns it from `dtmcs` read/observed DR width |
 | `assoc`  | `yes`   | Pair each result with the request that produced it        |
-| `fields` | `yes`   | Break known DM registers into their named bit fields      |
+| `fields` | `yes`   | Suffix each annotation with the register's set bit fields |
 | `disasm` | `yes`   | Disassemble program buffer words                          |
 | `xlen`   | `32`    | XLEN used for that disassembly                            |
 
 ## Annotation rows
 
-| Row                | Contents                                                 |
-|--------------------|----------------------------------------------------------|
-| Instructions       | which DTM register the IR selected                        |
-| DMI requests       | the operation shifted in on TDI (plus `dtmcs` reset strobes) |
-| DMI results        | the status/data shifted out on TDO (plus `dtmcs`, `idcode`) |
-| DMI transactions   | results paired with their request - the row to read       |
-| Program buffer     | disassembled `progbuf` writes                             |
-| Request fields     | `op` / `data` / `address` sub-spans of the request        |
-| Result fields      | `status` / `data` sub-spans of the result                 |
-| Warnings           | busy/failed, unexpected DTM version, unknown `abits`      |
+Three rows, which between them hold the whole protocol:
+
+| Row              | Contents                                                    |
+|------------------|-------------------------------------------------------------|
+| DMI requests     | the operation shifted in on TDI                             |
+| DMI transactions | the result paired with with operation on TDO                |
+| DMI errors       | busy/failed                                                 |
 
 ## Tests
 

@@ -10,7 +10,7 @@
 ## this one, and points SIGROKDECODE_DIR at it.
 ##
 ## Usage: tools/run_sigrok_cli.sh [annotation-rows]
-##   e.g. tools/run_sigrok_cli.sh transactions:progbuf:warnings
+##   e.g. tools/run_sigrok_cli.sh transactions:errors
 
 set -e
 

@@ -18,8 +18,7 @@ from .dm_regs import (
 )
 
 # Annotation classes (keep in sync with Decoder.annotations below).
-(A_IR, A_DTMCS_W, A_DTMCS, A_REQ, A_RES, A_XACT, A_ASM, A_REQ_FIELD,
- A_RES_FIELD, A_WARN) = range(10)
+(A_REQ, A_DTMCS_W, A_IR, A_XACT, A_DTMCS, A_IDCODE, A_ERR) = range(7)
 
 # dmi DR layout: op[1:0], data[33:2], address[abits+33:34].
 DMI_OP_LO, DMI_OP_HI = 0, 1
@@ -59,28 +58,20 @@ class Decoder(srd.Decoder):
          'default': 32, 'values': (32, 64)},
     )
     annotations = (
-        ('ir', 'Instruction'),
-        ('dtmcs-write', 'DTM control write'),
-        ('dtmcs', 'DTM control'),
         ('req', 'DMI request'),
-        ('res', 'DMI result'),
+        ('dtmcs-write', 'DTM control write'),
+        ('ir', 'Instruction'),
         ('xact', 'DMI transaction'),
-        ('asm', 'Program buffer'),
-        ('req-field', 'Request field'),
-        ('res-field', 'Result field'),
-        ('warning', 'Warning'),
+        ('dtmcs', 'DTM control'),
+        ('idcode', 'IDCODE'),
+        ('error', 'Error'),
     )
     # TDI (request) and TDO (result) share the same span,
     # so split their annotation row.
     annotation_rows = (
-        ('instructions', 'Instructions', (A_IR,)),
-        ('requests', 'DMI requests', (A_REQ, A_DTMCS_W)),
-        ('results', 'DMI results', (A_RES, A_DTMCS)),
-        ('transactions', 'DMI transactions', (A_XACT,)),
-        ('progbuf', 'Program buffer', (A_ASM,)),
-        ('req-fields', 'Request fields', (A_REQ_FIELD,)),
-        ('res-fields', 'Result fields', (A_RES_FIELD,)),
-        ('warnings', 'Warnings', (A_WARN,)),
+        ('requests', 'DMI requests', (A_REQ, A_DTMCS_W, A_IR)),
+        ('transactions', 'DMI transactions', (A_XACT, A_DTMCS, A_IDCODE)),
+        ('errors', 'DMI errors', (A_ERR,)),
     )
 
     def __init__(self):
@@ -103,6 +94,8 @@ class Decoder(srd.Decoder):
         self.awaiting = None
         # Sticky DMI error ('busy'/'failed'); cleared by dtmcs.dmireset.
         self.sticky = None
+        # Errors seen in the scan being decoded, flushed as one annotation.
+        self.errors = []
 
     def start(self):
         self.out_ann = self.register(srd.OUTPUT_ANN)
@@ -121,33 +114,26 @@ class Decoder(srd.Decoder):
     def putp(self, ptype, pdata):
         self.put(self.ss, self.es, self.out_py, [ptype, pdata])
 
-    def span(self, samplenums, lo, hi):
-        '''Sample span [ss, es] covering LSB-numbered bits [lo..hi].'''
-        n = len(samplenums)
-        if n == 0:
-            return self.ss, self.es
-        lo = max(0, min(lo, n - 1))
-        hi = max(0, min(hi, n - 1))
-        ss = samplenums[lo][0]
-        es = samplenums[hi][1]
-        if es is None or es < 0:
-            es = self.es
-        return ss, es
+    def error(self, text, short):
+        '''Queue an error for this scan (see flush_errors).'''
+        self.errors.append((text, short))
 
-    def putf(self, samplenums, lo, hi, ann, texts):
-        ss, es = self.span(samplenums, lo, hi)
-        self.putx(ss, es, ann, texts)
+    def flush_errors(self):
+        '''Emit the scan's errors as one annotation.
 
-    def put_data_fields(self, samplenums, data, ann, address=None):
-        '''Annotate the 32-bit payload, split into register fields if known.'''
-        fields = dm_fields.decode(address, data) if self.fields else []
-        if not fields:
-            self.putf(samplenums, DMI_DATA_LO, DMI_DATA_HI, ann,
-                      ['data=0x%08x' % data, 'data'])
+        A scan's TDI and TDO packets cover identical samples and either can
+        raise, so they are merged rather than put separately - two error
+        annotations over the same span would overlap on the row.
+        '''
+        if not self.errors:
             return
-        for lo, hi, text in fields:
-            self.putf(samplenums, DMI_DATA_LO + lo, DMI_DATA_LO + hi, ann,
-                      [text, text.split('=')[0]])
+        if len(self.errors) == 1:
+            texts = list(self.errors[0])
+        else:
+            texts = ['; '.join(e[0] for e in self.errors),
+                     '; '.join(e[1] for e in self.errors)]
+        self.putx(self.ss, self.es, A_ERR, texts)
+        self.errors = []
 
     def with_fields(self, text, address, data):
         '''Annotation texts for `text`, longest first with a field summary.'''
@@ -161,15 +147,14 @@ class Decoder(srd.Decoder):
         if not self.do_disasm:
             return '0x%08x' % word
         if not disasm.available(self.xlen) and not self.disasm_warned:
-            self.putx(self.ss, self.es, A_WARN,
-                      ['program buffer disassembly unavailable (%s)'
-                       % disasm.unavailable_reason(), 'no capstone'])
+            self.error('program buffer disassembly unavailable (%s)'
+                       % disasm.unavailable_reason(), 'no capstone')
             self.disasm_warned = True
         return disasm.format_word(word, self.xlen)
 
     # --- dtmcs -------------------------------------------------------------
 
-    def decode_dtmcs_write(self, word, samplenums):
+    def decode_dtmcs_write(self, word):
         '''TDI side of a dtmcs scan: the two write-1 reset strobes.'''
         dmireset = bitfield(word, 16, 16)
         dmihardreset = bitfield(word, 17, 17)
@@ -179,24 +164,24 @@ class Decoder(srd.Decoder):
         strobes = []
         if dmireset:
             strobes.append('dmireset')
-            self.putf(samplenums, 16, 16, A_REQ_FIELD, ['dmireset', 'rst'])
         if dmihardreset:
             strobes.append('dmihardreset')
-            self.putf(samplenums, 17, 17, A_REQ_FIELD, ['dmihardreset', 'hrst'])
-
         text = ' + '.join(strobes)
-        self.putx(self.ss, self.es, A_DTMCS_W, ['dtmcs: %s' % text, text])
+
+        # Either strobe clears the sticky error state, which is the whole
+        # reason the debugger issued it - so say what it cleared, here on the
+        # request that did it rather than as an annotation of its own.
+        if self.sticky is not None:
+            long_text = 'dtmcs: %s (clears DMI %s)' % (text, self.sticky)
+            self.sticky = None
+        else:
+            long_text = 'dtmcs: %s' % text
+
+        self.putx(self.ss, self.es, A_DTMCS_W, [long_text, text])
         self.putp('DTMCS WRITE', {'dmireset': bool(dmireset),
                                   'dmihardreset': bool(dmihardreset)})
 
-        # Either strobe clears the sticky error state, which is the whole
-        # reason the debugger issued it.
-        if self.sticky is not None:
-            self.putx(self.ss, self.es, A_XACT,
-                      ['DMI %s cleared by %s' % (self.sticky, text), 'cleared'])
-            self.sticky = None
-
-    def decode_dtmcs(self, word, samplenums):
+    def decode_dtmcs(self, word):
         '''TDO side of a dtmcs scan: the DTM status itself.'''
         version = bitfield(word, 0, 3)
         abits = bitfield(word, 4, 9)
@@ -211,21 +196,15 @@ class Decoder(srd.Decoder):
                   ['dtmcs: version=%d abits=%d dmistat=%s idle=%d'
                    % (version, abits, DMI_OP_OUT.get(dmistat, '?'), idle),
                    'dtmcs abits=%d' % abits])
-        self.putf(samplenums, 0, 3, A_RES_FIELD, ['version=%d' % version, 'ver'])
-        self.putf(samplenums, 4, 9, A_RES_FIELD, ['abits=%d' % abits, 'abits'])
-        self.putf(samplenums, 10, 11, A_RES_FIELD,
-                  ['dmistat=%s' % DMI_OP_OUT.get(dmistat, '?'), 'stat'])
-        self.putf(samplenums, 12, 14, A_RES_FIELD, ['idle=%d' % idle, 'idle'])
         self.putp('DTMCS', {'version': version, 'abits': abits,
                             'dmistat': dmistat, 'idle': idle})
 
         if version != 1:
-            self.putx(self.ss, self.es, A_WARN,
-                      ['unexpected DTM version %d (expected 1)' % version,
-                       'version %d' % version])
+            self.error('unexpected DTM version %d (expected 1)' % version,
+                       'version %d' % version)
         if dmistat in (DMI_STATUS_FAILED, DMI_STATUS_BUSY):
             name = DMI_OP_OUT[dmistat]
-            self.putx(self.ss, self.es, A_WARN, ['dmistat=%s' % name, name])
+            self.error('dmistat=%s' % name, name)
             self.sticky = name
 
     # --- dmi ---------------------------------------------------------------
@@ -238,14 +217,13 @@ class Decoder(srd.Decoder):
         # dmi width == abits + 34, so the scan length gives it away.
         guess = max(total_bits - DMI_OVERHEAD_BITS, 0) or DEFAULT_ABITS
         if not self.abits_warned:
-            self.putx(self.ss, self.es, A_WARN,
-                      ['abits unknown; assuming %d (set the abits option or '
-                       'capture a dtmcs read)' % guess, 'abits?'])
+            self.error('abits unknown; assuming %d (set the abits option or '
+                       'capture a dtmcs read)' % guess, 'abits?')
             self.abits_warned = True
         self.abits = guess
         return guess
 
-    def decode_dmi_request(self, word, samplenums, total_bits):
+    def decode_dmi_request(self, word, total_bits):
         '''TDI side of a dmi scan: the operation being submitted.'''
         abits = self.effective_abits(total_bits)
         op = bitfield(word, DMI_OP_LO, DMI_OP_HI)
@@ -265,7 +243,13 @@ class Decoder(srd.Decoder):
         }
 
         if op == DMI_OP_WRITE:
-            text = '%s <= 0x%08x' % (reg, data)
+            # Words written to the program buffer are RISC-V instructions,
+            # so they are disassembled in place rather than on a row of their
+            # own - the address already says it is a progbuf slot.
+            if progbuf_index(address) is not None:
+                text = '%s <= %s' % (reg, self.progbuf_text(data))
+            else:
+                text = '%s <= 0x%08x' % (reg, data)
         elif op == DMI_OP_READ:
             text = '%s ?' % reg
         else:
@@ -273,24 +257,11 @@ class Decoder(srd.Decoder):
         self.putx(self.ss, self.es, A_REQ,
                   self.with_fields(text, address if op == DMI_OP_WRITE else None,
                                    data) + [reg if op else opname])
-
-        self.putf(samplenums, DMI_OP_LO, DMI_OP_HI, A_REQ_FIELD,
-                  ['op=%s' % opname, 'op'])
-        # Only a write carries a meaningful payload on the way in.
-        self.put_data_fields(samplenums, data, A_REQ_FIELD,
-                             address if op == DMI_OP_WRITE else None)
-        self.putf(samplenums, DMI_ADDR_LO, DMI_ADDR_LO + abits - 1, A_REQ_FIELD,
-                  ['addr=0x%x (%s)' % (address, reg), 'addr'])
         self.putp('DMI REQUEST', {'op': op, 'opname': opname,
                                   'address': address, 'reg': reg,
                                   'data': data})
 
-        # Words written to the program buffer are RISC-V instructions.
-        if op == DMI_OP_WRITE and progbuf_index(address) is not None:
-            asm = self.progbuf_text(data)
-            self.putx(self.ss, self.es, A_ASM, ['%s <= %s' % (reg, asm), asm])
-
-    def decode_dmi_result(self, word, samplenums, total_bits):
+    def decode_dmi_result(self, word):
         '''TDO side of a dmi scan: the result of the *previous* operation.'''
         status = bitfield(word, DMI_OP_LO, DMI_OP_HI)
         data = bitfield(word, DMI_DATA_LO, DMI_DATA_HI)
@@ -298,26 +269,15 @@ class Decoder(srd.Decoder):
 
         req, self.awaiting = self.awaiting, None
 
-        self.putx(self.ss, self.es, A_RES,
-                  ['%s data=0x%08x' % (stname, data), stname])
-        self.putf(samplenums, DMI_OP_LO, DMI_OP_HI, A_RES_FIELD,
-                  ['status=%s' % stname, 'st'])
-        # Which register this data came from is only known once the result is
-        # paired with the read that asked for it.
-        read = (self.assoc and req is not None and req['op'] == DMI_OP_READ
-                and status == DMI_STATUS_SUCCESS)
-        self.put_data_fields(samplenums, data, A_RES_FIELD,
-                             req['address'] if read else None)
         self.putp('DMI RESULT', {'status': status, 'statusname': stname,
                                  'data': data})
 
         if status in (DMI_STATUS_FAILED, DMI_STATUS_BUSY):
-            # Sticky: warn on the transition only, or every scan until the
-            # debugger issues dmireset would carry an identical warning.
+            # Sticky: report the transition only, or every scan until the
+            # debugger issues dmireset would carry an identical error.
             if self.sticky != stname:
-                self.putx(self.ss, self.es, A_WARN,
-                          ['DMI %s - accesses ignored until dtmcs.dmireset'
-                           % stname, 'DMI %s' % stname])
+                self.error('DMI %s - accesses ignored until dtmcs.dmireset'
+                           % stname, 'DMI %s' % stname)
             self.sticky = stname
             # The DTM also drops the operation submitted by this very scan.
             if self.pending is not None:
@@ -364,37 +324,41 @@ class Decoder(srd.Decoder):
     # --- OUTPUT_PYTHON entry point ----------------------------------------
 
     def decode(self, ss, es, data):
-        cmd, val = data
-        self.ss, self.es = ss, es
-
+        # 'NEW STATE' arrives once per TCK edge and outnumbers the scan
+        # packets by more than 20:1, so it is rejected before anything else
+        # is unpacked - this branch is by far the hottest path here.
+        cmd = data[0]
         if cmd == 'NEW STATE':
             return
 
-        # val := (MSB-first '1'/'0' string, per-bit [ss, es] list).
-        bitstring, samplenums = val
+        # data[1] := (MSB-first '1'/'0' string, per-bit [ss, es] list). Only
+        # the bits are needed; every annotation spans the whole scan, so the
+        # per-bit sample numbers are left untouched.
+        bitstring = data[1][0]
         if not bitstring:
             return
-        samplenums = list(samplenums)
-        samplenums.reverse()             # samplenums[i] -> bit i (LSB = 0)
+        self.ss, self.es = ss, es
         word = int(bitstring, 2)
-        nbits = len(bitstring)
 
-        if cmd == 'IR TDI':
+        if cmd == 'DR TDI':
+            if self.ir == 'dmi':
+                self.decode_dmi_request(word, len(bitstring))
+            elif self.ir == 'dtmcs':
+                self.decode_dtmcs_write(word)
+        elif cmd == 'DR TDO':
+            if self.ir == 'dmi':
+                self.decode_dmi_result(word)
+            elif self.ir == 'dtmcs':
+                self.decode_dtmcs(word)
+            elif self.ir == 'idcode':
+                self.putx(self.ss, self.es, A_IDCODE,
+                          ['IDCODE: 0x%08x' % word, '0x%08x' % word])
+                self.putp('IDCODE', word)
+            # Both halves of the scan have been seen, so any error raised by
+            # either can now be emitted as a single annotation.
+            self.flush_errors()
+        elif cmd == 'IR TDI':
             self.ir = IR_MAP.get(word, 'unknown')
             self.putx(self.ss, self.es, A_IR,
                       ['IR: %s (0x%x)' % (self.ir, word), self.ir])
             self.putp('IR', self.ir)
-        elif cmd == 'DR TDI':
-            if self.ir == 'dtmcs':
-                self.decode_dtmcs_write(word, samplenums)
-            elif self.ir == 'dmi':
-                self.decode_dmi_request(word, samplenums, nbits)
-        elif cmd == 'DR TDO':
-            if self.ir == 'dtmcs':
-                self.decode_dtmcs(word, samplenums)
-            elif self.ir == 'dmi':
-                self.decode_dmi_result(word, samplenums, nbits)
-            elif self.ir == 'idcode':
-                self.putx(self.ss, self.es, A_RES,
-                          ['IDCODE: 0x%08x' % word, '0x%08x' % word])
-                self.putp('IDCODE', word)

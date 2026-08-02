@@ -67,9 +67,24 @@ def disassemble(word, xlen=32):
     return out
 
 
+# Program buffers are reloaded with the same instructions over and over, so
+# each distinct word is rendered once. Bounded; past the limit it just stops
+# caching rather than growing with the capture.
+_RENDERED = {}
+_RENDER_LIMIT = 4096
+
+
 def format_word(word, xlen=32):
-    '''Render a program buffer word'''
+    '''Render a program buffer word.'''
+    key = (word, xlen)
+    if key in _RENDERED:
+        return _RENDERED[key]
+
     insns = disassemble(word, xlen)
-    if not insns:
-        return '0x%08x' % word
-    return '0x%08x  %s' % (word, '; '.join(insns))
+    if insns:
+        text = '0x%08x  %s' % (word, '; '.join(insns))
+    else:
+        text = '0x%08x' % word
+    if len(_RENDERED) < _RENDER_LIMIT:
+        _RENDERED[key] = text
+    return text
